@@ -1,0 +1,11 @@
+#!/bin/sh
+# Serve the 3D scene of how bookar works (scene/index.html) on the Tailscale IP (localhost fallback).
+# Static files only; three.js comes from a CDN, so the browser needs internet. URL: ?s=1|2|3 starts at that scene.
+# Env: PORT (47215), HOST
+set -eu
+cd "$(dirname "$0")/.."
+ip=$(tailscale ip -4 2>/dev/null | head -n1 || true)
+host="${HOST:-${ip:-127.0.0.1}}"
+port="${PORT:-47215}"
+echo "bookar 3d: http://$host:$port/"
+exec python3 -m http.server "$port" --bind "$host" --directory scene "$@"

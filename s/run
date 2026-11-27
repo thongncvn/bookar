@@ -1,0 +1,10 @@
+#!/bin/sh
+# Run bookar on the Tailscale IP (localhost fallback). No auth: single user, tailnet only.
+# Needs: pi (~/.pi/agent/bin/pi, or BOOKAR_PI), a DeepSeek API key (settings page, or DEEPSEEK_API_KEY),
+#        docker (the convert step's tools run in the bookar-sandbox image, built on first use).
+# Env: PORT (47214), HOST,
+#      VITTS_URL (http://127.0.0.1:47213 — start it with ../vi-tts/s/run), VITTS_VOICE, VITTS_API_KEY, BOOKAR_DATA (./data)
+set -eu
+cd "$(dirname "$0")/.."
+ip=$(tailscale ip -4 2>/dev/null | head -n1 || true)
+exec uv run uvicorn bookar.app:app --host "${HOST:-${ip:-127.0.0.1}}" --port "${PORT:-47214}" "$@"

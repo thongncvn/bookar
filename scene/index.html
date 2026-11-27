@@ -1,0 +1,548 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bookar — quán ăn đêm của các linh vật</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#070b18; color:#f3e9d6; font:15px/1.5 system-ui, sans-serif; }
+  canvas { display:block; }
+  #ui { position:fixed; inset:0; pointer-events:none; }
+  #top { position:absolute; top:12px; left:12px; display:flex; gap:6px; flex-wrap:wrap; pointer-events:auto; }
+  button { font:inherit; color:#f3e9d6; background:rgba(20,16,30,.78); border:1px solid #5b4a3a; border-radius:6px; padding:.35rem .7rem; cursor:pointer; }
+  button:hover { border-color:#ff9a57; }
+  button.on { background:#b8501f; border-color:#ff9a57; }
+  #cap { position:absolute; left:50%; bottom:18px; transform:translateX(-50%); width:min(880px, calc(100% - 24px)); box-sizing:border-box;
+         background:rgba(14,11,22,.84); border:1px solid #5b4a3a; border-radius:10px; padding:.7rem 1rem .8rem; }
+  #cap h2 { margin:0 0 .15rem; font-size:.8rem; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:#ff9a57; }
+  #story { font-size:1.12rem; min-height:1.6em; }
+  #code { margin-top:.25rem; font:.84rem/1.45 ui-monospace, Menlo, Consolas, monospace; color:#9fd6c4; min-height:1.4em; overflow-wrap:anywhere; }
+  .lab { position:absolute; left:0; top:0; white-space:nowrap; text-align:center; padding:.12rem .45rem; border-radius:5px;
+         background:rgba(14,11,22,.66); border:1px solid rgba(255,154,87,.35); font-size:.78rem; line-height:1.3; transition:opacity .3s; }
+  .lab b { display:block; font-weight:600; }
+  .lab code { font:.72rem ui-monospace, Menlo, Consolas, monospace; color:#9fd6c4; }
+  .lab.small { border-color:transparent; background:rgba(14,11,22,.5); }
+  .nolab .lab { display:none; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="ui">
+  <div id="top">
+    <button data-s="0">1 · Xẻ cá</button>
+    <button data-s="1">2 · Cô nước cốt</button>
+    <button data-s="2">3 · Rao món</button>
+    <button id="auto" class="on" title="Tự chuyển sang cảnh kế tiếp">Tự chạy</button>
+    <button id="pause">Tạm dừng</button>
+    <button id="speed">Tốc độ ×1</button>
+    <button id="labs" class="on">Nhãn</button>
+  </div>
+  <div id="cap"><h2 id="title"></h2><div id="story"></div><div id="code"></div></div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// ------------------------------------------------------------------ basics
+const el = id => document.getElementById(id);
+const ui = el('ui');
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x070b18);
+scene.fog = new THREE.FogExp2(0x070b18, 0.016);
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.1, 200);
+camera.position.set(0.5, 12.5, 23.5);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0.5, 2.4, -1);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.minDistance = 6; controls.maxDistance = 45;
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.5, 0.86);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+});
+
+scene.add(new THREE.AmbientLight(0x4a5688, 1.6));
+scene.add(new THREE.HemisphereLight(0x7f90c8, 0x20140a, 0.9));
+const moon = new THREE.DirectionalLight(0xc4d2ff, 0.9); moon.position.set(6, 14, 9); scene.add(moon);
+const warm = new THREE.PointLight(0xffb070, 200, 45, 2); warm.position.set(0, 8, 5); scene.add(warm);
+
+const SPH = new THREE.SphereGeometry(1, 28, 18);
+const BOX = new THREE.BoxGeometry(1, 1, 1);
+const CYL = new THREE.CylinderGeometry(1, 1, 1, 20);
+const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.75, ...o });
+const glow = (color, k = 1.4, o = {}) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: k, roughness: 0.5, ...o });
+function add(geo, m, parent, p, s, r) {
+  const o = new THREE.Mesh(geo, m);
+  if (p) o.position.set(...p);
+  if (s) o.scale.set(...s);
+  if (r) o.rotation.set(...r);
+  (parent || scene).add(o);
+  return o;
+}
+function link(a, b, parent, m, r = 0.025) {
+  const d = b.clone().sub(a), o = new THREE.Mesh(CYL, m);
+  o.scale.set(r, d.length(), r);
+  o.position.copy(a).addScaledVector(d, 0.5);
+  o.quaternion.setFromUnitVectors(V(0, 1, 0), d.clone().normalize());
+  parent.add(o);
+  return o;
+}
+function textPlane(text, w, h) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 160;
+  const g = c.getContext('2d');
+  g.fillStyle = '#5a3b22'; g.fillRect(0, 0, 512, 160);
+  g.strokeStyle = '#2c1b0e'; g.lineWidth = 10; g.strokeRect(5, 5, 502, 150);
+  g.fillStyle = '#ffe2b0'; g.font = '600 62px ui-monospace, Menlo, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, 256, 84);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.35 }));
+}
+
+// ------------------------------------------------------------------ the hall
+const wood = mat(0x4a3322), darkWood = mat(0x2c1d12), red = mat(0x8e2a1e), gold = glow(0xffc35a, 0.6);
+add(new THREE.CircleGeometry(19, 72), mat(0x4a3626, { roughness: 0.95 }), scene, [0, 0, 0], null, [-Math.PI / 2, 0, 0]);
+add(new THREE.CircleGeometry(2.9, 48), mat(0x5c1f1c), scene, [0, 0.01, 0], null, [-Math.PI / 2, 0, 0]);
+add(new THREE.TorusGeometry(2.9, 0.05, 8, 64), gold, scene, [0, 0.03, 0], null, [Math.PI / 2, 0, 0]);
+for (const [x, z] of [[-11.5, -4], [11.5, -4], [-6.5, -9.3], [6.5, -9.3]]) add(CYL, red, scene, [x, 3.6, z], [0.32, 7.2, 0.32]);
+add(BOX, darkWood, scene, [0, 6.25, -4], [23.6, 0.36, 0.36]);       // the rafter the cicada sits on
+add(BOX, darkWood, scene, [0, 7.3, -9.3], [13.6, 0.36, 0.36]);
+const lanterns = [];
+for (const [x, y, z] of [[-10.4, 5.2, -4], [9.5, 5.2, -4], [-2, 6.3, -9.3], [3.5, 6.3, -9.3], [-12.5, 4.2, 4], [12.5, 4.4, -1]]) {
+  const g = new THREE.Group(); g.position.set(x, y, z); scene.add(g);
+  add(SPH, glow(0xff5a2a, 1.3), g, [0, 0, 0], [0.36, 0.46, 0.36]);
+  add(CYL, darkWood, g, [0, 0.5, 0], [0.12, 0.08, 0.12]); add(CYL, darkWood, g, [0, -0.5, 0], [0.12, 0.08, 0.12]);
+  lanterns.push(g);
+}
+{ // fireflies
+  const n = 160, pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { pos[i * 3] = (Math.random() - 0.5) * 40; pos[i * 3 + 1] = 0.5 + Math.random() * 9; pos[i * 3 + 2] = (Math.random() - 0.5) * 34; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffe9a0, size: 0.09, transparent: true, opacity: 0.8 }));
+  pts.name = 'fireflies'; scene.add(pts);
+}
+
+// anchors: where things are handed over
+const A = {
+  fox: V(0, 2.3, 0.7), window: V(-8.4, 1.9, 2), board: V(7.4, 1.0, 3.6), crane: V(5.6, 1.7, 5.0), slot: V(8.63, 0.95, 4.03),
+  tao: V(7, 1.9, -4), cicada: V(-5, 6.9, -3.8), spider: V(-7.8, 4.7, -4), jar: [],
+};
+
+// ------------------------------------------------------------------ fox (app.py)
+const fox = new THREE.Group(); scene.add(fox);
+const fur = mat(0xd9cfc0, { emissive: 0xff9a58, emissiveIntensity: 0.05 });
+add(SPH, fur, fox, [0, 1.25, 0], [0.92, 1.15, 0.82]);
+add(SPH, fur, fox, [0, 2.6, 0.15], [0.62, 0.6, 0.6]);
+add(new THREE.ConeGeometry(0.27, 0.62, 16), fur, fox, [0, 2.48, 0.82], null, [Math.PI / 2, 0, 0]);
+add(SPH, mat(0x1a1210), fox, [0, 2.5, 1.12], [0.07, 0.06, 0.06]);
+for (const s of [-1, 1]) {
+  add(new THREE.ConeGeometry(0.2, 0.52, 12), fur, fox, [s * 0.38, 3.2, 0.1], null, [0, 0, -s * 0.2]);
+  add(new THREE.ConeGeometry(0.1, 0.3, 12), mat(0xc8402a), fox, [s * 0.38, 3.17, 0.19], null, [0, 0, -s * 0.2]);
+  add(SPH, mat(0x1a1210), fox, [s * 0.25, 2.72, 0.66], [0.06, 0.08, 0.05]);
+  add(SPH, mat(0xc8402a), fox, [s * 0.36, 2.52, 0.6], [0.1, 0.05, 0.05]);
+  add(SPH, fur, fox, [s * 0.88, 1.65, 0.3], [0.19, 0.5, 0.19], [0.4, 0, s * 0.5]);
+}
+add(SPH, mat(0xc8402a), fox, [0, 2.95, 0.66], [0.05, 0.12, 0.04]);
+add(CYL, mat(0xffffff), fox, [0, 3.32, 0.05], [0.2, 0.3, 0.2]);                      // chef hat
+add(SPH, mat(0xffffff), fox, [0, 3.56, 0.05], [0.3, 0.2, 0.3]);
+const ladle = new THREE.Group(); ladle.position.set(1.02, 1.95, 0.75); ladle.rotation.set(0.5, 0, -0.5); fox.add(ladle);   // validate()
+add(CYL, darkWood, ladle, [0, 0.45, 0], [0.035, 0.9, 0.035]); add(SPH, gold, ladle, [0, 0.95, 0], [0.16, 0.1, 0.16]);
+const tails = [];
+for (let i = 0; i < 9; i++) {
+  const chain = [];
+  for (let k = 0; k < 14; k++) chain.push(add(SPH, k === 13 ? glow(0xff8a3a, 1.6) : fur, fox));
+  tails.push(chain);
+}
+function updateTails(t) {
+  tails.forEach((chain, i) => {
+    const a = -1.3 + (2.6 * i) / 8;
+    chain.forEach((s, k) => {
+      const u = k / 13, sway = Math.sin(t * 1.4 + i * 0.9 + u * 2.2) * 0.3 * u;
+      s.position.set(Math.sin(a) * u * 3.3 + sway, 0.9 + Math.cos(a) * u * 2.7 + u * 0.5, -0.55 - u * 1.3 - Math.sin(u * Math.PI) * 0.5);
+      s.scale.setScalar(k === 13 ? 0.2 : 0.3 * (1 - u * 0.6));
+    });
+  });
+}
+const lamp = new THREE.Group(); lamp.position.set(-2.6, 3.5, -0.6); scene.add(lamp);      // status.json
+const lampMat = glow(0x333333, 0.1); add(SPH, lampMat, lamp, [0, 0, 0], [0.34, 0.42, 0.34]);
+add(CYL, darkWood, lamp, [0, -1.95, 0], [0.05, 3.1, 0.05]);
+function setLamp(c) { lampMat.color.set(c ?? 0x333333); lampMat.emissive.set(c ?? 0x333333); lampMat.emissiveIntensity = c ? 2 : 0.1; }
+
+// ------------------------------------------------------------------ customer at the window (browser)
+const win = new THREE.Group(); scene.add(win);
+for (const z of [0.4, 3.6]) add(BOX, red, win, [-8.8, 2.1, z], [0.3, 4.2, 0.3]);
+add(BOX, darkWood, win, [-8.8, 4.3, 2], [0.5, 0.3, 3.9]);
+add(BOX, wood, win, [-8.8, 0.65, 2], [0.25, 1.3, 3.0]);
+add(BOX, wood, win, [-8.6, 1.34, 2], [1.2, 0.12, 3.4]);
+const customer = new THREE.Group(); customer.position.set(-10.1, 0, 2); scene.add(customer);
+add(SPH, mat(0x27356a, { emissive: 0x3a56ff, emissiveIntensity: 0.1 }), customer, [0, 1.5, 0], [0.8, 1.15, 0.8]);
+add(SPH, mat(0xf5f2ea, { emissive: 0xffffff, emissiveIntensity: 0.15 }), customer, [0.68, 1.95, 0], [0.12, 0.48, 0.4]);
+for (const s of [-1, 1]) add(SPH, mat(0x111111), customer, [0.8, 2.05, s * 0.15], [0.03, 0.07, 0.05]);
+const bell = new THREE.Group(); bell.position.set(-8.7, 4.1, 3.1); scene.add(bell);
+add(CYL, darkWood, bell, [0, -0.25, 0], [0.012, 0.5, 0.012]);
+const bellMat = glow(0xffc35a, 0.5); add(new THREE.ConeGeometry(0.2, 0.3, 16), bellMat, bell, [0, -0.6, 0]);
+const winTree = new THREE.Group(); winTree.position.set(-8.45, 1.45, 1.05); scene.add(winTree);     // the TOC as the page shows it
+{ const m = glow(0x7dffb0, 1.2), pts = [V(0, 0.9, 0), V(0, 0.55, -0.35), V(0, 0.55, 0), V(0, 0.55, 0.35), V(0, 0.2, -0.5), V(0, 0.2, -0.2), V(0, 0.2, 0.35)];
+  pts.forEach(p => add(SPH, m, winTree, [p.x, p.y, p.z], [0.07, 0.07, 0.07]));
+  for (const [a, b] of [[0, 1], [0, 2], [0, 3], [1, 4], [1, 5], [3, 6]]) link(pts[a], pts[b], winTree, m, 0.015); }
+const winBowl = new THREE.Group(); winBowl.position.set(-8.45, 1.42, 2.9); scene.add(winBowl);       // the generated text on the page
+add(new THREE.SphereGeometry(0.26, 20, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), mat(0xe8dcc8, { side: THREE.DoubleSide }), winBowl, [0, 0.26, 0]);
+add(new THREE.CircleGeometry(0.24, 20), glow(0xffb13d, 1.5), winBowl, [0, 0.25, 0], null, [-Math.PI / 2, 0, 0]);
+
+// ------------------------------------------------------------------ jar wall (data/)
+const TIER = [0x4fd3c4, 0xffb13d, 0xff6fae], jarMats = [[], [], []];
+add(BOX, darkWood, scene, [0, 2.55, -8.75], [9.8, 5.0, 0.15]);
+for (let t = 0; t < 3; t++) {
+  const y = 0.9 + t * 1.5;
+  add(BOX, wood, scene, [0, y, -8.3], [9.6, 0.12, 0.9]);
+  for (let i = 0; i < 7; i++) {
+    const m = glow(TIER[t], Math.random() < 0.4 ? 0.3 : 0.03, { roughness: 0.35 }), x = -3.6 + i * 1.2;
+    m.userData.base = m.emissiveIntensity; jarMats[t].push(m);
+    add(CYL, m, scene, [x, y + 0.42, -8.3], [0.34, 0.7, 0.34]);
+    add(SPH, darkWood, scene, [x, y + 0.8, -8.3], [0.3, 0.1, 0.3]);
+    add(BOX, mat(0xf2d86b), scene, [x, y + 0.42, -7.95], [0.16, 0.34, 0.01]);        // the talisman: the hash
+  }
+  A.jar[t] = V(0, y + 1.0, -8.2);
+}
+const lightJar = (t, on) => { jarMats[t][3].emissiveIntensity = on === 'half' ? 0.5 : on ? 1.8 : 0.03; };
+
+// ------------------------------------------------------------------ mat, board, crane, cloche (convert)
+add(new THREE.PlaneGeometry(3.6, 2.9), mat(0xb99a5b, { side: THREE.DoubleSide }), scene, [6.0, 0.03, 4.6], null, [-Math.PI / 2, 0, 0]);
+add(BOX, wood, scene, [8.3, 0.25, 3.6], [5.4, 0.5, 1.5]);
+add(BOX, mat(0xd9b98a), scene, [8.3, 0.53, 3.6], [5.4, 0.08, 1.5]);
+const boneMat = mat(0xf2ede0, { emissive: 0xfff2cc, emissiveIntensity: 0.4 }), selMat = glow(0xff9a3a, 1.6), meatMat = mat(0xf08a8a, { emissive: 0xc23a4a, emissiveIntensity: 0.3 });
+const bones = [];
+for (let i = 0; i < 8; i++) {
+  const g = new THREE.Group(); g.position.set(6.3 + i * 0.6, 0.72, 3.6); scene.add(g);
+  const nodes = [add(SPH, boneMat, g, [0, 0, 0], [0.15, 0.15, 0.15])];
+  add(BOX, boneMat, g, [0, 0, 0], [0.05, 0.05, 0.9]);
+  if (i < 7) add(BOX, boneMat, g, [0.3, 0, 0], [0.6, 0.06, 0.06]);
+  if (i === 0) add(new THREE.ConeGeometry(0.28, 0.5, 4), boneMat, g, [-0.4, 0, 0], null, [0, 0, Math.PI / 2]);
+  if (i === 2 || i === 5) for (const s of [-1, 1]) {                                   // nested TOC items
+    nodes.push(add(SPH, boneMat, g, [s * 0.16, 0.5, 0], [0.09, 0.09, 0.09]));
+    link(V(0, 0, 0), V(s * 0.16, 0.5, 0), g, boneMat, 0.02);
+  }
+  add(BOX, meatMat, g, [0, -0.08, 0.58], [0.34, 0.12, 0.2]);                           // text/<id>.txt
+  bones.push({ g, nodes });
+}
+const setBones = n => bones.forEach((b, i) => { b.g.visible = i < n; });
+const selectBone = on => bones[2].nodes.forEach(n => { n.material = on ? selMat : boneMat; });
+const tablets = [0, 1, 2].map(i => add(BOX, mat(i === 2 ? 0xe8dcc8 : 0x7a5a3a, { emissive: 0xffd9a0, emissiveIntensity: 0.25 }), scene, [5.3 + i * 0.62, 0.1, 5.75], [0.45, 0.06, 0.6]));
+
+const paper = mat(0xff7a2e, { side: THREE.DoubleSide, flatShading: true, emissive: 0xff5a10, emissiveIntensity: 0.45 });
+const crane = new THREE.Group(); crane.position.set(5.5, 0, 5.0); crane.rotation.y = 2.2; scene.add(crane);
+const craneIn = new THREE.Group(); crane.add(craneIn);
+add(new THREE.OctahedronGeometry(1), paper, craneIn, [0, 0, 0], [0.34, 0.3, 0.9]);
+const wings = [-1, 1].map(s => {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.6, 0, 0, -0.6, s * 2.0, 0.35, -0.15], 3)); g.computeVertexNormals();
+  const w = new THREE.Mesh(g, paper); w.position.y = 0.1; craneIn.add(w); return w;
+});
+add(new THREE.ConeGeometry(0.12, 1.4, 4), paper, craneIn, [0, 0.6, 1.05], null, [0.75, 0, 0]);
+add(new THREE.ConeGeometry(0.09, 0.5, 4), paper, craneIn, [0, 1.1, 1.72], null, [2.2, 0, 0]);
+add(new THREE.ConeGeometry(0.14, 1.2, 4), paper, craneIn, [0, 0.5, -1.0], null, [-0.8, 0, 0]);
+const brush = new THREE.Group(); brush.position.set(0.45, -0.1, 1.2); craneIn.add(brush);
+add(CYL, darkWood, brush, [0, 0, 0], [0.035, 0.8, 0.035]); add(new THREE.ConeGeometry(0.06, 0.2, 8), mat(0x111111), brush, [0, -0.5, 0], null, [Math.PI, 0, 0]);
+
+const dome = new THREE.Group(); dome.position.set(10, 0, 3.6); scene.add(dome);
+add(new THREE.SphereGeometry(1.7, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.MeshPhysicalMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.2, roughness: 0.05, side: THREE.DoubleSide, depthWrite: false }), dome);
+add(new THREE.TorusGeometry(1.7, 0.035, 8, 64), glow(0x9fdcff, 1.0), dome, [0, 0.03, 0], null, [Math.PI / 2, 0, 0]);
+add(SPH, glow(0x9fdcff, 0.8), dome, [0, 1.75, 0], [0.12, 0.12, 0.12]);
+const slotMat = glow(0x6fe8ff, 0.8); add(BOX, slotMat, dome, [-1.37, 0.95, 0.43], [0.06, 0.12, 0.42], [0, 0.3, 0]);   // pi_sandbox.ts
+const knives = new THREE.Group(); knives.position.set(0, 1.25, 0); dome.add(knives);
+const steel = mat(0xdfe8f0, { metalness: 0.8, roughness: 0.25, emissive: 0x99bbdd, emissiveIntensity: 0.25 });
+const blades = [-1, 1].map(s => { const k = new THREE.Group(); k.position.x = s * 0.4; knives.add(k);
+  add(BOX, steel, k, [0, 0, 0], [0.05, 0.7, 0.26]); add(CYL, darkWood, k, [0, 0.5, 0], [0.05, 0.3, 0.05]); return k; });
+const beam = add(BOX, glow(0x7dffb0, 2, { transparent: true, opacity: 0.55 }), scene, [6, 0.95, 3.6], [0.06, 0.9, 1.5]); beam.visible = false;
+
+// ------------------------------------------------------------------ Ong Tao at the stove (generate)
+add(BOX, mat(0x3b3a40), scene, [7, 0.5, -4], [2.3, 1.0, 1.5]);
+add(BOX, glow(0xff5a1a, 1.6), scene, [7, 0.4, -3.24], [0.9, 0.4, 0.05]);
+add(CYL, mat(0x1c1c20, { metalness: 0.6, roughness: 0.4 }), scene, [7, 1.3, -4], [0.62, 0.6, 0.62]);
+const brothMat = glow(0xffb13d, 0.2); add(new THREE.CircleGeometry(0.56, 24), brothMat, scene, [7, 1.61, -4], null, [-Math.PI / 2, 0, 0]);
+for (const [i, name] of [[0, 'takeaways.md'], [1, 'summary.md']]) { const p = textPlane(name, 1.9, 0.6); p.position.set(5.9 + i * 2.2, 4.0, -5.9); scene.add(p); }
+const tao = new THREE.Group(); tao.position.set(9.1, 0, -4.2); scene.add(tao);
+const taoIn = new THREE.Group(); taoIn.scale.setScalar(1.3); taoIn.rotation.y = -0.6; tao.add(taoIn);
+const robe = mat(0xb5261e, { emissive: 0xff3a1a, emissiveIntensity: 0.25 });
+add(new THREE.ConeGeometry(0.85, 1.9, 20), robe, taoIn, [0, 0.95, 0]);
+add(CYL, robe, taoIn, [0, 1.25, 0.45], [0.2, 1.0, 0.2], [0, 0, Math.PI / 2]);                 // sleeves joined: no hands, no tools
+add(SPH, mat(0xf1c9a5), taoIn, [0, 2.1, 0], [0.38, 0.38, 0.38]);
+add(new THREE.ConeGeometry(0.2, 0.6, 12), mat(0xffffff), taoIn, [0, 1.75, 0.3], null, [Math.PI, 0, 0]);
+add(BOX, mat(0x15151a), taoIn, [0, 2.5, 0], [0.56, 0.3, 0.4]);
+for (const s of [-1, 1]) { add(BOX, mat(0x15151a), taoIn, [s * 0.55, 2.45, 0], [0.5, 0.05, 0.16]); add(SPH, mat(0x111111), taoIn, [s * 0.14, 2.15, 0.34], [0.035, 0.05, 0.03]); }
+const steam = Array.from({ length: 16 }, (_, i) => { const m = add(SPH, new THREE.MeshBasicMaterial({ color: 0xfff1dd, transparent: true, opacity: 0 }), scene); m.userData.o = i / 16; return m; });
+
+// ------------------------------------------------------------------ cicada (vi-tts) and spider (ffmpeg)
+const cicada = new THREE.Group(); cicada.position.set(-5, 6.72, -4); cicada.rotation.y = -0.5; scene.add(cicada);
+const chitin = mat(0x6b8f4e, { metalness: 0.5, roughness: 0.35, emissive: 0x2a5a2a, emissiveIntensity: 0.5 });
+add(SPH, chitin, cicada, [0, 0, -0.1], [0.36, 0.3, 0.85]); add(SPH, chitin, cicada, [0, 0.02, 0.75], [0.3, 0.24, 0.26]);
+for (const s of [-1, 1]) add(SPH, glow(0xff4030, 1.5), cicada, [s * 0.24, 0.06, 0.88], [0.09, 0.09, 0.09]);
+const cWings = [-1, 1].map(s => add(new THREE.CircleGeometry(1, 24), new THREE.MeshStandardMaterial({ color: 0xcdeeff, emissive: 0x88ccff, emissiveIntensity: 0.4, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false }),
+  cicada, [s * 0.42, 0.28, -0.45], [0.36, 1.15, 1], [-Math.PI / 2 + 0.25, s * 0.35, s * 0.25]));
+const spider = new THREE.Group(); spider.position.set(-7.8, 4.9, -4); scene.add(spider);
+add(CYL, mat(0xdddddd), spider, [0, 0.62, 0], [0.008, 1.2, 0.008]);
+const spMat = mat(0x3d2a55, { emissive: 0x9a5cff, emissiveIntensity: 0.5 });
+add(SPH, spMat, spider, [0, 0, 0], [0.2, 0.18, 0.2]); add(SPH, spMat, spider, [0, -0.02, -0.3], [0.28, 0.24, 0.3]);
+for (let i = 0; i < 8; i++) { const s = i < 4 ? -1 : 1, k = (i % 4) - 1.5; add(BOX, spMat, spider, [s * 0.35, -0.08, k * 0.14], [0.5, 0.03, 0.03], [0, k * 0.3 * s, s * 0.55]); }
+const spool = add(CYL, glow(0xff6fae, 1.4), spider, [0, -0.45, 0.1], [0.14, 0.26, 0.14], [0, 0, Math.PI / 2]);
+
+// ------------------------------------------------------------------ fish (the book)
+const fish = new THREE.Group(); scene.add(fish);
+const scales = mat(0x9fc4e6, { metalness: 0.6, roughness: 0.3, emissive: 0x3a78b8, emissiveIntensity: 0.5 });
+add(SPH, scales, fish, [0, 0, 0], [1.5, 0.52, 0.32]);
+add(new THREE.ConeGeometry(0.5, 0.85, 4), scales, fish, [-1.8, 0, 0], [1, 1, 0.25], [0, 0, -Math.PI / 2]);
+add(new THREE.ConeGeometry(0.28, 0.5, 4), scales, fish, [0, 0.55, 0], [1, 1, 0.2]);
+add(SPH, mat(0x111111), fish, [1.05, 0.12, 0.26], [0.07, 0.07, 0.04]);
+
+// ------------------------------------------------------------------ labels
+const labels = [], tmp = V(0, 0, 0);
+function label(name, code, pos, present, small) {
+  const d = document.createElement('div'); d.className = 'lab' + (small ? ' small' : '');
+  d.innerHTML = (name ? '<b>' + name + '</b>' : '') + '<code>' + code + '</code>';
+  ui.appendChild(d); labels.push({ d, pos, present });
+}
+label('Cáo chín đuôi · bếp trưởng', 'bookar/app.py  (+ thìa nếm = validate)', V(-4.4, 0.2, 2.6));
+label('Khách ngoài cửa sổ', 'static/index.html', V(-9.4, 4.9, 2));
+label('Vách hũ sành', 'data/', V(0, 5.6, -8.4));
+label('', 'đèn = status.json', V(-4.1, 2.6, -0.6), null, true);
+label('', 'books/', V(-5.4, 1.4, -8.2), null, true); label('', 'outputs/', V(-5.4, 2.9, -8.2), null, true); label('', 'audio/', V(-5.4, 4.4, -8.2), null, true);
+label('Hạc giấy · thợ xẻ', 'pi -p (DeepSeek) + prompts/convert.md', V(3.6, 0.2, 6.6), () => crane.visible);
+label('Lồng pha lê', 'Docker sandbox', V(10.4, 2.6, 3.6), () => dome.visible);
+label('', 'ô gài phiếu = pi_sandbox.ts', V(8.5, 2.3, 4.2), () => dome.visible, true);
+label('Ông Táo · cô nước cốt', 'pi -p (DeepSeek) + prompts/{kind}.md', V(7, 5.0, -5.9), () => tao.visible);
+label('Ve sầu · tiếng rao', 'vi-tts', V(-5.6, 7.9, -4));
+label('Nhện cuộn chỉ', 'ffmpeg → mp3', V(-7.8, 4.3, -4));
+function updateLabels() {
+  for (const l of labels) {
+    tmp.copy(l.pos).project(camera);
+    if (tmp.z > 1) { l.d.style.opacity = 0; continue; }
+    l.d.style.opacity = l.present && !l.present() ? 0.3 : 1;
+    l.d.style.transform = 'translate(-50%,-100%) translate(' + ((tmp.x * 0.5 + 0.5) * innerWidth).toFixed(1) + 'px,' + ((-tmp.y * 0.5 + 0.5) * innerHeight).toFixed(1) + 'px)';
+  }
+}
+
+// ------------------------------------------------------------------ timeline engine
+const CANCEL = Symbol('cancel'), tweens = [], transient = new THREE.Group(); scene.add(transient);
+const q = new URLSearchParams(location.search);
+let runId = 0, speed = +q.get('speed') || 1, paused = false, auto = !q.has('noauto');
+const st = { busy: false, chop: false, cook: false, sing: false, roll: false, write: false, flap: 0 };
+const ease = k => k * k * (3 - 2 * k);
+function tween(dur, fn) { const id = runId; return new Promise((res, rej) => tweens.push({ t: 0, dur: Math.max(dur, 0.001), fn, res, rej, id })); }
+const wait = s => tween(s, () => {});
+const bg = p => { p.catch(e => { if (e !== CANCEL) console.error(e); }); };
+function stepTweens(dt) {
+  for (const tw of tweens.slice()) {
+    if (tw.id !== runId) { tweens.splice(tweens.indexOf(tw), 1); tw.rej(CANCEL); continue; }
+    tw.t += dt; const k = Math.min(1, tw.t / tw.dur); tw.fn(k);
+    if (k >= 1) { tweens.splice(tweens.indexOf(tw), 1); tw.res(); }
+  }
+}
+function packet(kind) {
+  const g = (geo, m, s) => { const o = new THREE.Mesh(geo, m); o.scale.set(...s); return o; };
+  switch (kind) {
+    case 'req':    return g(SPH, glow(0xffffff, 2.2), [0.13, 0.13, 0.13]);
+    case 'no':     return g(SPH, glow(0x7a86a8, 0.9), [0.11, 0.11, 0.11]);
+    case 'meat':   return g(BOX, glow(0xff7a8a, 1.3), [0.32, 0.2, 0.24]);
+    case 'bowl':   return g(SPH, glow(0xffb13d, 2.0), [0.24, 0.2, 0.24]);
+    case 'ticket': return g(BOX, glow(0x6fe8ff, 1.6), [0.3, 0.2, 0.03]);
+    case 'tree':   return g(new THREE.OctahedronGeometry(1), glow(0x7dffb0, 1.8), [0.26, 0.26, 0.26]);
+    case 'menu':   return g(BOX, glow(0xfff1c8, 1.4), [0.3, 0.4, 0.03]);
+    case 'spool':  return g(CYL, glow(0xff6fae, 2.0), [0.16, 0.3, 0.16]);
+    default:       return g(SPH, glow(0xff6fae, 2.2), [0.08, 0.08, 0.08]);   // sound
+  }
+}
+function arc(a, b, k, h, out) { out.lerpVectors(a, b, k); out.y += Math.sin(Math.PI * k) * h; return out; }
+async function send(kind, a, b, dur = 1.1, h = 1.5) {
+  const m = packet(kind); transient.add(m);
+  await tween(dur, k => { arc(a, b, ease(k), h, m.position); m.rotation.y += 0.08; m.rotation.x += 0.03; });
+  transient.remove(m);
+}
+async function sendPath(kind, pts, dur = 0.9, h = 1.2) { for (let i = 0; i + 1 < pts.length; i++) await send(kind, pts[i], pts[i + 1], dur, h); }
+async function flow(dur, routes, legDur = 0.9) {            // a continuous stream, not parcels
+  let spawned = 0;
+  await tween(dur, k => { const n = Math.floor((k * dur) / 0.09); while (spawned < n) { spawned++; for (const r of routes) bg(sendPath('sound', r, legDur, 0.9 + Math.random() * 0.5)); } });
+}
+async function ripple(pos, color, size = 1) {
+  const m = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.025, 8, 40), new THREE.MeshBasicMaterial({ color, transparent: true }));
+  m.position.copy(pos); m.lookAt(camera.position); transient.add(m);
+  await tween(0.9, k => { m.scale.setScalar((0.4 + k * 2.2) * size); m.material.opacity = 1 - k; });
+  transient.remove(m);
+}
+async function burst(pos, color) {
+  const ps = Array.from({ length: 12 }, () => { const m = new THREE.Mesh(SPH, glow(color, 2)); transient.add(m); m.userData.d = V(Math.random() - 0.5, Math.random() * 0.8, Math.random() - 0.5).normalize(); return m; });
+  await tween(0.8, k => ps.forEach(m => { m.position.copy(pos).addScaledVector(m.userData.d, k * 1.4); m.scale.setScalar(0.07 * (1 - k)); }));
+  ps.forEach(m => transient.remove(m));
+}
+async function look(p) {
+  const from = fox.rotation.y; let to = Math.atan2(p.x, p.z);
+  while (to - from > Math.PI) to -= Math.PI * 2; while (to - from < -Math.PI) to += Math.PI * 2;
+  await tween(0.5, k => { fox.rotation.y = from + (to - from) * ease(k); });
+}
+const appear = (g, on) => { if (on) g.visible = true; return tween(0.7, k => { const s = on ? ease(k) : 1 - ease(k); g.scale.setScalar(Math.max(s, 0.001)); g.rotation.y = (g.userData.ry ?? 0) + (1 - s) * 5; }).then(() => { if (!on) g.visible = false; }); };
+crane.userData.ry = 2.2; tao.userData.ry = 0;
+async function poll() { bg(tween(0.7, k => { bell.rotation.x = Math.sin(k * Math.PI * 4) * 0.5 * (1 - k); bellMat.emissiveIntensity = 0.5 + 2 * (1 - k); })); bg(ripple(V(-8.7, 3.5, 3.1), 0xffc35a, 0.6));
+  await send('req', A.window, A.fox, 0.7, 1); await send('no', A.fox, A.window, 0.7, 1); }
+function say(story, code) { el('story').textContent = story; el('code').textContent = code; }
+
+// ------------------------------------------------------------------ the three scenes
+function reset(n) {
+  Object.assign(st, { busy: false, chop: false, cook: false, sing: false, roll: false, write: false });
+  fox.rotation.y = 0; fish.visible = false; fish.scale.setScalar(1); beam.visible = false;
+  dome.visible = false; dome.position.y = 0; crane.visible = false; tao.visible = false;
+  tablets.forEach(t => { t.visible = n > 0; });
+  setBones(n > 0 ? 8 : 0); selectBone(false);
+  lightJar(0, n > 0); lightJar(1, n > 1); lightJar(2, false);
+  setLamp(n > 0 ? 0x4dff88 : null);
+  winTree.visible = n > 0; winBowl.visible = n > 1; spool.visible = false; brothMat.emissiveIntensity = 0.2;
+}
+const scenes = [
+  async () => {
+    el('title').textContent = 'Cảnh 1 / 3 — Xẻ cá (nhập sách)';
+    say('Khách đưa một con cá nguyên qua ô cửa sổ.', 'POST /api/books   ·   source.epub | source.pdf');
+    bg(look(A.window)); fish.visible = true;
+    await tween(2.2, k => { arc(A.window, A.fox, ease(k), 2.2, fish.position); fish.rotation.z = Math.sin(k * 14) * 0.12; });
+    say('Cáo viết lá bùa cho con cá, cất vào hũ và treo đèn vàng.', 'book_id = sha256(file)   ·   status.json = "converting"');
+    st.busy = true; await look(A.jar[0]);
+    await tween(1.6, k => { arc(A.fox, A.jar[0], ease(k), 2, fish.position); fish.scale.setScalar(1 - 0.8 * k); });
+    fish.visible = false; lightJar(0, 'half'); setLamp(0xffc233); await wait(0.8);
+    say('Cáo úp lồng pha lê kín xuống thớt: không khe hở, không gió lọt, chỉ có cái thớt chui qua vành.', 'docker run --network none --read-only --cap-drop ALL -v <thư mục sách>:/work');
+    bg(look(A.board)); dome.visible = true;
+    await tween(1.6, k => { dome.position.y = 9 * (1 - ease(k)); }); bg(ripple(V(10, 0.4, 3.6), 0x9fdcff, 2)); await wait(1.2);
+    say('Rồi gọi hạc giấy cam. Hạc không tự cầm gì: đọc, viết hay cầm dao đều phải gài phiếu qua ô cửa trên thành lồng.', 'pi -p --tools sandbox_read,sandbox_write,sandbox_edit,sandbox_bash   (mọi tool chạy trong lồng)');
+    await appear(crane, true); await wait(1.4);
+    say('Cáo quay ra tiếp khách ngay. Khách cứ một lát lại lắc chuông hỏi "xong chưa?".', 'threading.Thread(target=convert)   ·   trình duyệt hỏi lại mỗi 4 giây');
+    st.busy = false; bg(look(A.window)); await poll(); await wait(0.4);
+    const steps = [
+      ['Hạc gài phiếu viết công thức xẻ lên phiến gỗ trong lồng, rồi phiếu lệnh cho dao chạy.', 'sandbox_write convert.py   →   sandbox_bash("python3 convert.py")'],
+      ['Dao trong lồng múa theo công thức. Hạc đọc phiếu kết quả, sửa công thức, gài lại.', 'docker exec -w /work <container> sh -c ...   →   stdout + stderr + exit code'],
+      ['Lần cuối: hạc soát từng khay thịt, rồi ghi lại những chỗ con cá này lạ.', 'toc.json   ·   text/<id>.txt   ·   notes.md'],
+    ];
+    for (let i = 0; i < 3; i++) {
+      say(...steps[i]);
+      st.write = true; await wait(1.3); st.write = false; tablets[i].visible = true;
+      slotMat.emissiveIntensity = 3; await send('ticket', A.crane, A.slot, 0.9, 1.0);
+      st.chop = true; bg(poll());
+      await tween(1.8, k => setBones(Math.round((i + k) * 8 / 3)));
+      st.chop = false; await send('ticket', A.slot, A.crane, 0.9, 1.0); slotMat.emissiveIntensity = 0.8;
+      await wait(0.5);
+    }
+    say('Xong việc, hạc bung ra thành tờ giấy phẳng. Cáo nhấc lồng đi.', 'pi -p kết thúc   ·   docker rm -f <container>');
+    await appear(crane, false); bg(look(A.board));
+    await tween(1.4, k => { dome.position.y = 9 * ease(k); }); dome.visible = false;
+    say('Cáo nếm thử: đốt nào cũng có nhãn, không nhãn nào trùng, thịt đủ nhiều.', 'validate(): id duy nhất · title không rỗng · tổng text ≥ 500 ký tự');
+    st.busy = true; beam.visible = true;
+    await tween(2.2, k => { beam.position.x = 5.8 + 5.2 * ease(k); }); beam.visible = false;
+    setLamp(0x4dff88); lightJar(0, true); bg(burst(V(-2.6, 3.5, -0.6), 0x4dff88)); st.busy = false;
+    say('Đèn xanh. Sơ đồ con cá hiện lên ở cửa sổ để khách chọn từng đốt.', 'status.json = "ready"   ·   GET /api/books/{id} → cây mục lục');
+    bg(look(A.window)); await sendPath('tree', [A.board, A.fox, A.window], 1.0, 1.5); winTree.visible = true; bg(ripple(A.window, 0x7dffb0)); await wait(2.5);
+  },
+  async () => {
+    el('title').textContent = 'Cảnh 2 / 3 — Cô nước cốt (tạo takeaways / tóm tắt)';
+    say('Khách chỉ vào một đốt xương.', 'POST /api/books/{id}/items/{item}/outputs/takeaways');
+    bg(look(A.window)); await wait(0.6); selectBone(true); await send('req', A.window, A.fox, 1.1); 
+    say('Cáo gom thịt của đốt đó và mọi đốt nhỏ bên dưới.', 'subtree_text(item)');
+    st.busy = true; await look(A.board);
+    const bonePos = V(7.5, 1.0, 3.9);
+    bg(send('meat', bonePos, A.fox, 1.2, 1.2)); await wait(0.3); bg(send('meat', bonePos, A.fox, 1.2, 1.6)); await wait(0.3); await send('meat', bonePos, A.fox, 1.2, 2.0);
+    say('Trước hết mở hũ: lá bùa này đã có nước cốt chưa? Chưa có.', 'key = sha256(text, kind, prompt, model)   ·   outputs/<key>.json chưa tồn tại');
+    await look(A.jar[1]); await send('req', A.fox, A.jar[1], 0.9); await wait(0.4); await send('no', A.jar[1], A.fox, 0.9); await wait(0.4);
+    say('Cáo gọi ông Táo. Ông hiện ra từ hơi nồi, hai tay giấu trong ống tay áo: không cầm dụng cụ nào.', 'pi -p --no-tools --system-prompt prompts/takeaways.md');
+    bg(look(A.tao)); st.cook = true; await appear(tao, true); await wait(0.8);
+    say('Rổ thịt vào nồi, cô lại thành một bát nước cốt.', 'stdin = văn bản của mục   →   stdout = bản viết tiếng Việt');
+    await send('meat', A.fox, A.tao, 1.2, 1.8);
+    await tween(3.0, k => { brothMat.emissiveIntensity = 0.2 + 2.2 * k; });
+    await send('bowl', A.tao, A.fox, 1.2, 1.8); brothMat.emissiveIntensity = 0.2; st.cook = false; bg(appear(tao, false));
+    say('Cáo rót một phần vào hũ, bưng một phần ra cửa sổ.', 'write_json(outputs/<key>.json)   ·   trả về {text, cached: false}');
+    bg(look(A.window)); bg(send('bowl', A.fox, A.jar[1], 1.1)); await send('bowl', A.fox, A.window, 1.3, 1.8);
+    lightJar(1, true); winBowl.visible = true; bg(ripple(A.window, 0xffb13d)); st.busy = false; await wait(2.2);
+    say('Khách chỉ lại đúng đốt ấy lần nữa: cáo múc thẳng từ hũ, không gọi ai.', 'cùng key   →   {cached: true}');
+    await send('req', A.window, A.fox, 0.6, 1); bg(look(A.jar[1])); await send('req', A.fox, A.jar[1], 0.5, 1);
+    await send('bowl', A.jar[1], A.fox, 0.5, 1); bg(look(A.window)); await send('bowl', A.fox, A.window, 0.6, 1.2); bg(ripple(A.window, 0xffb13d)); await wait(2.5);
+  },
+  async () => {
+    el('title').textContent = 'Cảnh 3 / 3 — Rao món (đọc thành tiếng)';
+    selectBone(true);
+    say('Khách bấm "Đọc thành tiếng".', 'GET /api/audio/{key}');
+    bg(look(A.window)); await wait(0.6); await send('req', A.window, A.fox, 1.1);
+    say('Cáo lấy bát nước cốt, gạt hết ký hiệu, chép thành thực đơn từng đoạn.', 'spoken(markdown)   ·   chunks(text, 15 000 ký tự)');
+    st.busy = true; await look(A.jar[1]); await send('bowl', A.jar[1], A.fox, 1.0); bg(burst(A.fox, 0xfff1c8)); await wait(1.2);
+    say('Thực đơn được đưa lên xà nhà cho ve sầu.', 'POST vi-tts /v1/audio/speech   {response_format: "pcm", sample_rate: 24000}');
+    bg(look(A.cicada)); await send('menu', A.fox, A.cicada, 1.5, 1.2);
+    say('Ve cất tiếng rao. Dải lụa âm thanh chảy qua quầy ra cửa sổ, một nhánh rẽ vào hũ.', 'StreamingResponse: phát trong lúc đang tạo   ·   đồng thời ghi file .part');
+    st.sing = true; bg(look(A.window)); lightJar(2, 'half');
+    await flow(6.5, [[A.cicada, A.fox, A.window], [A.cicada, A.fox, A.jar[2]]]);
+    st.sing = false; await wait(1.8);
+    say('Rao trọn bài, hũ mới được đậy nắp thành bản lưu. Đứt giữa chừng thì nhánh ấy bị đổ đi.', 'audio/<sha256(lời đọc, giọng, tần số)>.wav');
+    lightJar(2, true); bg(burst(A.jar[2], 0xff6fae)); st.busy = false; await wait(2.4);
+    say('Khách muốn mang về: nhện cuộn dải lụa thành một cuộn chỉ.', 'GET /api/audio/{key}.mp3   ·   ffmpeg -codec:a libmp3lame -b:a 64k');
+    await send('req', A.window, A.fox, 0.8, 1); st.busy = true; bg(look(A.spider));
+    spool.visible = true; spool.scale.set(0.03, 0.26, 0.03); st.roll = true;
+    bg(tween(2.6, k => { spool.scale.x = spool.scale.z = 0.03 + 0.13 * k; }));
+    await flow(2.2, [[A.jar[2], A.spider]], 1.0); await wait(1.0); st.roll = false; spool.visible = false;
+    bg(look(A.window)); await sendPath('spool', [A.spider, A.fox, A.window], 1.0, 1.2); bg(ripple(A.window, 0xff6fae)); st.busy = false; await wait(2.5);
+  },
+];
+async function play(n) {
+  const id = ++runId; transient.clear(); reset(n);
+  document.querySelectorAll('button[data-s]').forEach(b => b.classList.toggle('on', +b.dataset.s === n));
+  try { await scenes[n](); } catch (e) { if (e === CANCEL) return; throw e; }
+  if (id === runId && auto) play((n + 1) % 3);
+}
+document.querySelectorAll('button[data-s]').forEach(b => { b.onclick = () => play(+b.dataset.s); });
+el('auto').onclick = e => { auto = !auto; e.target.classList.toggle('on', auto); };
+function setPaused(v) { paused = v; el('pause').classList.toggle('on', v); el('pause').textContent = v ? 'Tiếp tục' : 'Tạm dừng'; }
+el('pause').onclick = () => setPaused(!paused);
+el('speed').onclick = e => { speed = speed === 1 ? 2 : speed === 2 ? 0.5 : 1; e.target.textContent = 'Tốc độ ×' + speed; };
+el('speed').textContent = 'Tốc độ ×' + speed; el('auto').classList.toggle('on', auto);
+el('labs').onclick = e => { e.target.classList.toggle('on', !ui.classList.toggle('nolab')); };
+
+// ------------------------------------------------------------------ frame loop
+const clock = new THREE.Clock(); let t = 0, ringAt = 0, sceneT = 0;
+const fixedStep = +q.get('step') || 0, stopAt = +q.get('stop') || 0;   // for deterministic screenshots: ?step=0.05&stop=12
+renderer.setAnimationLoop(() => {
+  const real = fixedStep || Math.min(clock.getDelta(), 0.1), dt = paused ? 0 : real * speed;
+  sceneT += dt; if (stopAt && sceneT >= stopAt && !paused) setPaused(true);
+  t += real; stepTweens(dt);
+  updateTails(t);
+  fur.emissiveIntensity = st.busy ? 0.12 + 0.22 * (0.5 + 0.5 * Math.sin(t * 6)) : 0.04 + 0.02 * Math.sin(t * 1.5);
+  ladle.rotation.z = -0.5 + (beam.visible ? Math.sin(t * 5) * 0.3 : 0);
+  customer.position.y = Math.sin(t * 1.3) * 0.06;
+  lanterns.forEach((l, i) => { l.rotation.z = Math.sin(t * 0.8 + i) * 0.06; });
+  craneIn.position.y = 1.5 + Math.sin(t * 2) * 0.1;
+  wings.forEach((w, i) => { w.rotation.z = (i ? 1 : -1) * (0.15 + Math.sin(t * (st.write ? 9 : 3)) * 0.25); });
+  brush.position.y = -0.1 + (st.write ? Math.sin(t * 16) * 0.12 : 0); brush.rotation.z = st.write ? Math.sin(t * 11) * 0.4 : 0;
+  knives.rotation.y += st.chop ? dt * 7 : 0;
+  blades.forEach((k, i) => { k.position.y = st.chop ? -0.25 + Math.abs(Math.sin(t * 14 + i * 1.6)) * 0.5 : 0; });
+  steam.forEach(s => { const u = (t * 0.35 + s.userData.o) % 1; s.position.set(7 + Math.sin(u * 9 + s.userData.o * 20) * 0.35 * u, 1.7 + u * 2.6, -4 - u * 0.9); s.scale.setScalar(0.12 + u * 0.35); s.material.opacity = st.cook ? 0.35 * (1 - u) : 0; });
+  cWings.forEach((w, i) => { w.rotation.z = (i ? 1 : -1) * (0.25 + (st.sing ? Math.sin(t * 70) * 0.18 : 0)); });
+  cicada.position.y = 6.72 + (st.sing ? Math.sin(t * 40) * 0.015 : 0);
+  if (st.sing && !paused && t > ringAt) { ringAt = t + 0.45 / speed; bg(ripple(A.cicada, 0xff6fae, 1.2)); bg(ripple(A.window, 0xff6fae, 0.7)); }
+  spider.rotation.y = st.roll ? t * 6 : Math.sin(t) * 0.3; spider.position.y = 4.9 + Math.sin(t * 1.1) * 0.08;
+  scene.getObjectByName('fireflies').rotation.y = t * 0.01;
+  controls.update(); updateLabels(); composer.render();
+});
+play(Math.min(2, Math.max(0, (+q.get('s') || 1) - 1)));
+</script>
+</body>
+</html>

@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bookar</title>
+<style>
+  :root { color-scheme: light dark; --bg:#faf8f4; --panel:#fff; --ink:#22201c; --dim:#77716a; --line:#e4dfd6; --acc:#a4472b; --sel:#f3e6df; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#191816; --panel:#211f1c; --ink:#e9e4da; --dim:#9a938a; --line:#35322d; --acc:#e08a6b; --sel:#3a2a23; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.6 system-ui, sans-serif; background:var(--bg); color:var(--ink); height:100dvh; display:flex; flex-direction:column; }
+  header { display:flex; gap:.75rem; align-items:center; padding:.6rem 1rem; border-bottom:1px solid var(--line); background:var(--panel); flex-wrap:wrap; }
+  header b { font-size:1.1rem; letter-spacing:.02em; }
+  select, button, .file { font:inherit; padding:.35rem .75rem; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--ink); cursor:pointer; }
+  select { max-width:min(28rem, 100%); flex:1; }
+  button.on { background:var(--acc); border-color:var(--acc); color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  .file input { display:none; }
+  main { flex:1; display:grid; grid-template-columns:minmax(16rem, 24rem) 1fr; min-height:0; }
+  nav, article { overflow:auto; padding:1rem; }
+  nav { border-right:1px solid var(--line); font-size:.93rem; }
+  nav ul { list-style:none; margin:0; padding-left:1rem; }
+  nav > ul { padding-left:0; }
+  nav li > div { display:flex; gap:.25rem; align-items:baseline; padding:.15rem .4rem; border-radius:5px; cursor:pointer; }
+  nav li > div:hover { background:var(--sel); }
+  nav li > div.sel { background:var(--sel); color:var(--acc); font-weight:600; }
+  nav .tw { width:1rem; flex:none; color:var(--dim); user-select:none; }
+  nav .n { margin-left:auto; padding-left:.5rem; color:var(--dim); font-size:.75rem; font-weight:400; white-space:nowrap; }
+  nav li.closed > ul { display:none; }
+  article { max-width:48rem; }
+  article h1 { font-size:1.35rem; line-height:1.3; margin:.2rem 0 .8rem; }
+  .bar { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; margin-bottom:1rem; }
+  .dim { color:var(--dim); font-size:.9rem; }
+  .err { color:#c0392b; white-space:pre-wrap; }
+  #out h2, #out h3 { font-size:1.08rem; margin:1.2rem 0 .3rem; }
+  #out li { margin:.45rem 0; }
+  audio { width:100%; margin:.25rem 0 1rem; }
+  details { margin-top:2rem; } details pre { white-space:pre-wrap; font-size:.85rem; }
+  @media (max-width: 720px) { main { grid-template-columns:1fr; grid-template-rows:40dvh 1fr; } nav { border-right:0; border-bottom:1px solid var(--line); } }
+</style>
+</head>
+<body>
+<header>
+  <b>bookar</b>
+  <select id="books"></select>
+  <label class="file">Tải sách lên (.epub, .pdf)<input id="file" type="file" accept=".epub,.pdf"></label>
+  <span id="status" class="dim"></span>
+  <button id="gear" style="margin-left:auto">⚙ Cài đặt</button>
+</header>
+<main>
+  <nav id="toc"></nav>
+  <article>
+    <div id="empty" class="dim">Tải một cuốn sách lên, rồi chọn một mục trong mục lục.</div>
+    <div id="panel" hidden>
+      <h1 id="title"></h1>
+      <div class="bar">
+        <button data-kind="takeaways">Key takeaways</button>
+        <button data-kind="summary">Tóm tắt</button>
+        <button id="redo" hidden title="Bỏ bản đã lưu và tạo bản mới">Tạo lại</button>
+        <button id="read" hidden>🔊 Đọc thành tiếng</button>
+        <button id="mp3" hidden>⬇ Tải MP3</button>
+        <button id="auto" title="Đọc xong thì tự chuyển sang mục kế tiếp; mục kế tiếp được chuẩn bị sẵn trong lúc đang nghe">⏭ Tự đọc tiếp</button>
+        <span id="msg" class="dim"></span>
+      </div>
+      <audio id="audio" controls hidden></audio>
+      <div id="out"></div>
+    </div>
+    <form id="settings" hidden autocomplete="off">
+      <h1>Cài đặt</h1>
+      <p class="dim">Bookar gọi DeepSeek qua <code>pi</code> để chuyển đổi sách và viết tóm tắt / bài học chính.</p>
+      <p><label>DeepSeek API key<br><input id="key" type="password" style="width:min(30rem,100%)"></label><br><span id="keyHint" class="dim"></span></p>
+      <p><label>Model<br><select id="model"></select></label><br><span class="dim">Đổi model thì các bản đã tạo bằng model cũ vẫn giữ, nhưng mục nào chưa có bản của model mới sẽ phải tạo lại.</span></p>
+      <div class="bar"><button type="submit">Lưu</button><button type="button" id="test">Kiểm tra kết nối</button><button type="button" id="closeSet">Đóng</button><span id="setMsg" class="dim"></span></div>
+    </form>
+    <details id="notesBox" hidden><summary class="dim">Ghi chú chuyển đổi (edge cases)</summary><pre id="notes"></pre></details>
+  </article>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const api = async (url, opt) => {
+  const r = await fetch(url, opt);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || r.statusText);
+  return body;
+};
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>');
+function md(src) {            // just what the prompts allow: headings, bullets, bold, paragraphs
+  let html = '', list = '', para = [];
+  const flush = () => { if (para.length) html += '<p>' + inline(para.join(' ')) + '</p>'; para = [];
+                        if (list) html += '<' + list + '>' + items + '</' + list + '>'; list = ''; items = ''; };
+  let items = '';
+  for (const line of src.split('\n')) {
+    let m;
+    if ((m = line.match(/^(#{1,6})\s+(.*)/))) { flush(); html += '<h' + Math.max(2, m[1].length) + '>' + inline(m[2]) + '</h' + Math.max(2, m[1].length) + '>'; }
+    else if ((m = line.match(/^\s*([-*+]|\d+[.)])\s+(.*)/))) { const t = /\d/.test(m[1]) ? 'ol' : 'ul'; if (list !== t || para.length) flush(); list = t; items += '<li>' + inline(m[2]) + '</li>'; }
+    else if (!line.trim()) flush();
+    else if (list) items = items.replace(/<\/li>$/, ' ' + inline(line.trim()) + '</li>');
+    else para.push(line.trim());
+  }
+  flush();
+  return html;
+}
+
+let book = null, item = null, kind = null, outputs = {}, poll = null, busy = {};
+
+async function loadBooks(select) {
+  const books = await api('/api/books');
+  $('books').innerHTML = '<option value="">— Chọn sách (' + books.length + ') —</option>' + books.map(b =>
+    '<option value="' + b.id + '">' + esc(b.title + (b.status === 'ready' ? '' : b.status === 'converting' ? ' (đang chuyển đổi…)' : ' (lỗi)')) + '</option>').join('');
+  if (select) $('books').value = select;
+}
+
+async function openBook(id, itemId) {
+  clearTimeout(poll);
+  book = item = null; $('toc').innerHTML = ''; $('panel').hidden = true; $('empty').hidden = false; $('notesBox').hidden = true;
+  $('status').textContent = ''; $('status').className = 'dim';
+  if (!id) { history.replaceState(null, '', '#'); return; }
+  const b = await api('/api/books/' + id);
+  if ($('books').value !== id) await loadBooks(id);
+  if (b.status === 'converting') {
+    const min = Math.floor((Date.now() / 1000 - b.started_at) / 60);
+    $('status').textContent = 'DeepSeek đang chuyển đổi sách (thường mất vài phút)… ' + min + ' phút';
+    poll = setTimeout(() => openBook(id, itemId), 4000);
+    return;
+  }
+  if (b.status !== 'ready') { $('status').className = 'err'; $('status').textContent = 'Chuyển đổi lỗi: ' + b.error + ' — tải lại file để thử lại.'; await loadBooks(id); return; }
+  book = b; await loadBooks(id);
+  $('status').textContent = b.author || '';
+  $('notes').textContent = b.notes; $('notesBox').hidden = !b.notes;
+  const flat = {};
+  const tree = items => '<ul>' + items.map(it => { flat[it.id] = it; return '<li' + (it.children.length ? '' : ' class="leaf"') + '><div data-id="' + it.id + '">' +
+    '<span class="tw">' + (it.children.length ? '▾' : '') + '</span><span>' + esc(it.title) + '</span><span class="n">' + (it.chars ? Math.round(it.chars / 1000) + 'k' : '') + '</span></div>' +
+    (it.children.length ? tree(it.children) : '') + '</li>'; }).join('') + '</ul>';
+  $('toc').innerHTML = tree(b.items); book.flat = flat;
+  if (itemId && flat[itemId]) selectItem(itemId); else history.replaceState(null, '', '#' + id);
+}
+
+$('toc').onclick = e => {
+  const row = e.target.closest('div[data-id]'); if (!row) return;
+  if (e.target.classList.contains('tw')) { row.parentNode.classList.toggle('closed'); e.target.textContent = row.parentNode.classList.contains('closed') ? '▸' : '▾'; return; }
+  selectItem(row.dataset.id);
+};
+
+async function selectItem(id) {
+  item = book.flat[id]; kind = null; outputs = {};
+  history.replaceState(null, '', '#' + book.id + '/' + id);
+  document.querySelectorAll('nav .sel').forEach(n => n.classList.remove('sel'));
+  const row = document.querySelector('nav div[data-id="' + id + '"]'); row.classList.add('sel'); row.scrollIntoView({block: 'nearest'});
+  showSettings(false); $('empty').hidden = true; $('panel').hidden = false; $('title').textContent = item.title;
+  render();
+  const got = await api('/api/books/' + book.id + '/items/' + id + '/outputs');
+  if (item.id !== id) return;
+  outputs = got; kind = got.takeaways ? 'takeaways' : got.summary ? 'summary' : null; render();
+}
+
+function render() {
+  const out = kind && outputs[kind], wait = item && busy[item.id + kind];
+  document.querySelectorAll('button[data-kind]').forEach(b => { b.classList.toggle('on', b.dataset.kind === kind); b.textContent = (b.dataset.kind === 'summary' ? 'Tóm tắt' : 'Key takeaways') + (outputs[b.dataset.kind] ? ' ✓' : ''); });
+  $('redo').hidden = $('read').hidden = $('mp3').hidden = !out;
+  $('audio').hidden = true; $('audio').pause(); $('audio').removeAttribute('src');
+  $('msg').className = 'dim';
+  $('msg').textContent = wait ? 'DeepSeek đang viết… (khoảng nửa phút đến vài phút)' : !item.chars ? 'Mục này không có nội dung.' : kind ? '' : 'Chưa có bản nào cho mục này — chọn loại để tạo.';
+  $('out').innerHTML = out ? md(out.text) : '';
+}
+
+async function make(k, force) {
+  const it = item, tag = it.id + k;
+  kind = k; render();
+  if ((outputs[k] && !force) || busy[tag]) return;
+  busy[tag] = true; if (force) outputs[k] = null; render();
+  try {
+    const out = await api('/api/books/' + book.id + '/items/' + it.id + '/outputs/' + k + (force ? '?force=true' : ''), {method: 'POST'});
+    busy[tag] = false;
+    if (item === it) { outputs[k] = out; render(); }
+  } catch (e) {
+    busy[tag] = false;
+    if (item === it) { render(); $('msg').className = 'err'; $('msg').textContent = 'Lỗi: ' + e.message; }
+  }
+}
+document.querySelectorAll('button[data-kind]').forEach(b => b.onclick = () => make(b.dataset.kind, false));
+$('redo').onclick = () => make(kind, true);
+
+let playing = null, auto = localStorage.bookarAuto === '1';
+const ahead = {};  // book/item/kind -> prefetch in flight or done
+
+async function play() {
+  const h = await api('/api/tts/health');
+  if (!h.ok) { $('msg').className = 'err'; $('msg').textContent = 'Không gọi được vi-tts ở ' + h.url + ' — chạy ~/SatoFarm/vi-tts/s/run trước.'; return; }
+  const a = $('audio'); a.hidden = false; a.src = '/api/audio/' + outputs[kind].key; a.play();
+  playing = {book, it: item, k: kind};
+  if (auto) prefetch();
+}
+$('read').onclick = play;
+
+// The item to read after `it`: the first one after its subtree that has text. Reading leaves -> the next leaf;
+// reading a chapter -> the next item at the same depth (falling back to any).
+function nextItem(b, it) {
+  const order = [];
+  const walk = (xs, d) => xs.forEach(x => { order.push([x, d]); walk(x.children, d + 1); });
+  walk(b.items, 0);
+  const i = order.findIndex(([x]) => x === it), depth = order[i][1];
+  let j = i + 1;
+  while (j < order.length && order[j][1] > depth) j++;  // skip its own subtree: its output already covered it
+  const rest = order.slice(j).filter(([x]) => x.chars);
+  const pick = !it.children.length ? rest.find(([x]) => !x.children.length) : rest.find(([, d]) => d === depth) || rest[0];
+  return pick && pick[0];
+}
+
+// While one item plays, make the next item's text and audio so it is ready (both are cached server-side).
+async function prefetch() {
+  if (!playing) return;
+  const {book: b, k} = playing, n = nextItem(b, playing.it), tag = b.id + '/' + (n && n.id) + '/' + k;
+  if (!n || ahead[tag]) return;
+  ahead[tag] = true;
+  try {
+    const out = await api('/api/books/' + b.id + '/items/' + n.id + '/outputs/' + k, {method: 'POST'});
+    const r = await fetch('/api/audio/' + out.key);
+    if (!r.ok) throw new Error(r.statusText);
+    await r.body.pipeTo(new WritableStream());  // read it to the end: the server caches the wav once it is complete
+  } catch (e) { delete ahead[tag]; console.warn('prefetch', n.title, e); }
+}
+
+$('audio').onended = async () => {
+  const p = playing; playing = null;
+  if (!auto || !p || book !== p.book) return;
+  const n = nextItem(p.book, p.it);
+  if (!n) { $('msg').className = 'dim'; $('msg').textContent = 'Đã đọc tới mục cuối.'; return; }
+  await selectItem(n.id);
+  if (item !== n) return;           // the user picked something else meanwhile
+  await make(p.k, false);
+  if (item === n && kind === p.k && outputs[p.k]) play();
+};
+
+const showAuto = () => $('auto').classList.toggle('on', auto);
+$('auto').onclick = () => { auto = !auto; localStorage.bookarAuto = auto ? '1' : ''; showAuto(); if (auto && !$('audio').paused) prefetch(); };
+showAuto();
+
+$('mp3').onclick = async () => {
+  const it = item, k = kind, msg = (cls, t) => { if (item === it && kind === k) { $('msg').className = cls; $('msg').textContent = t; } };
+  $('mp3').disabled = true; msg('dim', 'Đang tạo MP3… (bản chưa đọc lần nào có thể mất vài phút)');
+  try {
+    const r = await fetch('/api/audio/' + outputs[k].key + '.mp3');
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob());
+    a.download = (it.title + ' - ' + (k === 'summary' ? 'Tóm tắt' : 'Key takeaways')).replace(/[\\/:*?"<>|]/g, ' ') + '.mp3';
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); msg('dim', '');
+  } catch (e) { msg('err', 'Lỗi tải MP3: ' + e.message); }
+  $('mp3').disabled = false;
+};
+
+// ---- settings
+function showSettings(on) {
+  $('settings').hidden = !on; $('gear').classList.toggle('on', on);
+  if (on) { $('panel').hidden = $('empty').hidden = true; loadSettings(); }
+  else if (item) $('panel').hidden = false; else $('empty').hidden = false;
+}
+async function loadSettings() {
+  const s = await api('/api/settings');
+  $('model').innerHTML = s.models.map(m => '<option>' + esc(m) + '</option>').join(''); $('model').value = s.model;
+  $('key').value = '';
+  $('key').placeholder = s.has_key ? 'Đã có key ' + s.key_hint + ': để trống nếu không đổi' : 'sk-…';
+  $('keyHint').textContent = !s.has_key ? 'Chưa có key: chưa chuyển đổi sách hay tạo tóm tắt được.' : s.key_from_env ? 'Đang dùng key từ biến môi trường DEEPSEEK_API_KEY.' : '';
+  return s;
+}
+const setMsg = (cls, t) => { $('setMsg').className = cls; $('setMsg').textContent = t; };
+$('gear').onclick = () => showSettings($('settings').hidden);
+$('closeSet').onclick = () => showSettings(false);
+$('settings').onsubmit = async e => {
+  e.preventDefault();
+  try { await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({deepseek_api_key: $('key').value, model: $('model').value})});
+        await loadSettings(); setMsg('dim', 'Đã lưu.'); }
+  catch (err) { setMsg('err', 'Lỗi: ' + err.message); }
+};
+$('test').onclick = async () => {
+  setMsg('dim', 'Đang thử gọi DeepSeek…');
+  const r = await api('/api/settings/test', {method: 'POST'}).catch(e => ({ok: false, error: e.message}));
+  r.ok ? setMsg('dim', 'Kết nối được ✓') : setMsg('err', r.error);
+};
+
+$('books').onchange = e => openBook(e.target.value);
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const fd = new FormData(); fd.append('file', f);
+  $('status').className = 'dim'; $('status').textContent = 'Đang tải lên…';
+  try { const b = await api('/api/books', {method: 'POST', body: fd}); await loadBooks(b.id); await openBook(b.id); }
+  catch (err) { $('status').className = 'err'; $('status').textContent = 'Lỗi: ' + err.message; }
+  e.target.value = '';
+};
+
+(async () => {
+  const [b, i] = location.hash.slice(1).split('/'); await loadBooks(b); if (b) openBook(b, i).catch(() => openBook(''));
+  if (!(await api('/api/settings')).has_key) showSettings(true);  // first run: nothing works without a key
+})();
+</script>
+</body>
+</html>
